@@ -28,11 +28,11 @@ Server filesystem.
 
 1. Run the full local Agent Canvas stack with the automation backend enabled.
 2. Open **Customize -> Extensions**.
-3. Install this extension from the PR branch:
+3. Install the current extension from the default branch.
 
    ```text
    Source: https://github.com/OpenHands/demos.git
-   Ref: add-kanban-demo-extension
+   Ref: main
    Repository path: vibe-kanban
    ```
 

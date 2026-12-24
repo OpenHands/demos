@@ -6,11 +6,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shlex
 import sys
 import time
 import traceback
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -202,7 +204,12 @@ def conv_statuses(tickets: list[dict]) -> dict[str, str]:
     return {t["conversation_id"]: t.get("conv_status") or "unknown" for t in tickets if t.get("conversation_id")}
 
 
-def build_manager_prompt(ws: dict, tickets: list[dict], signals: list[str]) -> str:
+def build_manager_prompt(
+    ws: dict, tickets: list[dict], signals: list[str], manager_id: str | None = None,
+) -> str:
+    cli = shlex.quote(VIBECTL)
+    if manager_id:
+        cli += f" --manager-id {manager_id}"
     board_json = json.dumps([
         {
             "id": t["id"],
@@ -232,13 +239,13 @@ You manage a kanban queue and worker agent conversations. You do NOT do the task
 {json.dumps(signals, indent=2)}
 
 ## Board control
-Run `{VIBECTL}` from the terminal. Every command prints JSON.
+Run `{cli}` from the terminal. Every command prints JSON.
 
-- Re-read board: `{VIBECTL} snapshot`
-- Update ticket: `{VIBECTL} patch <ticket_id> [--status pending|in_progress|needs_input|finished] [--title "..."] [--conversation-id <id>] [--manager-note "..."] [--dispatched-entry-count <n>] [--append-entry "..."]`
-- Start worker: `{VIBECTL} dispatch --ticket <ticket_id> --prompt-file <file> --title "🎫 <short summary>"`
-- Follow up existing worker: `{VIBECTL} followup <conversation_id> --ticket <ticket_id> --prompt-file <file>`
-- Inspect conversation: `{VIBECTL} conversation <conversation_id> --final-response`
+- Re-read board: `{cli} snapshot`
+- Update ticket: `{cli} patch <ticket_id> [--status pending|in_progress|needs_input|finished] [--title "..."] [--conversation-id <id>] [--manager-note "..."] [--dispatched-entry-count <n>] [--append-entry "..."]`
+- Start worker: `{cli} dispatch --ticket <ticket_id> --prompt-file <file> --title "🎫 <short summary>"`
+- Follow up existing worker: `{cli} followup <conversation_id> --ticket <ticket_id> --prompt-file <file>`
+- Inspect conversation: `{cli} conversation <conversation_id> --final-response`
 
 ## Your job this run
 1. For each pending ticket with no conversation: decide whether it can be completed by board bookkeeping alone. If yes, patch it `--status finished` with `--append-entry` explaining the completion. Otherwise write a concise worker prompt to a temp file, dispatch a worker, then immediately patch the ticket with `--conversation-id <id> --status in_progress --title "<short title>" --dispatched-entry-count <entry_count>`.
@@ -251,13 +258,17 @@ Important: finished/idle conversations are still eligible for follow-up when a l
 """
 
 
-def start_manager_conversation(prompt: str) -> str:
+def start_manager_conversation(ws: dict, tickets: list[dict], signals: list[str]) -> str:
+    origin_tags = vibestore.automation_tags_from_env()
+    manager_id = str(uuid.uuid4()) if origin_tags else None
     result = vibestore.start_conversation(
         WORKSPACE_PATH,
-        prompt,
+        build_manager_prompt(ws, tickets, signals, manager_id),
         title=f"🧠 Vibe Kanban Manager {time.strftime('%m-%d %H:%M')}",
         role="manager",
         max_iterations=200,
+        new_conversation_id=manager_id,
+        origin_tags=origin_tags,
     )
     return result["id"]
 
@@ -288,7 +299,7 @@ def main() -> None:
     print(f"fingerprint changed: {changed}; signals: {signals or 'none'}; last manager: {mgr['status'] or 'none'}; kick: {kick}")
 
     if kick:
-        conv_id = start_manager_conversation(build_manager_prompt(ws, tickets, signals))
+        conv_id = start_manager_conversation(ws, tickets, signals)
         link = f"{CANVAS_BASE}/conversations/{conv_id}" if CANVAS_BASE else f"/conversations/{conv_id}"
         print(f"manager kicked off: {link}")
         state.update({
